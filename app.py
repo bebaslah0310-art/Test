@@ -15,7 +15,7 @@ TEMPLATE_PATH = BASE_DIR / "assets" / "template_idcard.png"
 
 
 def load_font(size: int, bold: bool = False):
-    size = max(10, int(size))
+    size = max(12, int(size))
     candidates = [
         BASE_DIR / "assets" / "fonts" / ("Bold.ttf" if bold else "Regular.ttf"),
         Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
@@ -45,18 +45,10 @@ def _find_runs(mask_1d: np.ndarray, min_len: int = 12):
     return runs
 
 
-def detect_layout_boxes(template: Image.Image):
-    """
-    Deteksi otomatis kotak foto, bar nama, area jabatan, dan area ID
-    pada kartu bagian depan (sisi kiri template kosong).
-    """
+def detect_photo_box(template: Image.Image) -> tuple[int, int, int, int]:
     arr = np.array(template.convert("RGB"))
     h, w, _ = arr.shape
 
-    # Batas horizontal kartu depan (kiri)
-    card_x0, card_x1 = int(w * 0.04), int(w * 0.47)
-
-    # 1. Kotak foto putih
     photo_roi = arr[int(h * 0.25) : int(h * 0.72), int(w * 0.08) : int(w * 0.42)]
     white_mask = (photo_roi[:, :, 0] > 240) & (photo_roi[:, :, 1] > 240) & (photo_roi[:, :, 2] > 240)
     r_runs = _find_runs(white_mask.mean(axis=1) > 0.55, min_len=30)
@@ -65,32 +57,14 @@ def detect_layout_boxes(template: Image.Image):
     if r_runs and c_runs:
         ry0, ry1 = r_runs[0]
         cx0, cx1 = c_runs[0]
-        photo_box = (
+        return (
             int(w * 0.08) + cx0,
             int(h * 0.25) + ry0,
             int(w * 0.08) + cx1,
             int(h * 0.25) + ry1,
         )
-    else:
-        photo_box = (int(w * 0.145), int(h * 0.305), int(w * 0.355), int(h * 0.665))
 
-    # 2. Deteksi 2 bar biru (nama & ID) di bawah foto
-    bar_roi = arr[int(h * 0.68) : int(h * 0.90), card_x0:card_x1]
-    blue_mask = (bar_roi[:, :, 2] > 120) & (bar_roi[:, :, 2] > bar_roi[:, :, 0] + 45)
-    bar_runs = _find_runs(blue_mask.mean(axis=1) > 0.35, min_len=16)
-
-    if len(bar_runs) >= 2:
-        ny0, ny1 = bar_runs[0]
-        iy0, iy1 = bar_runs[-1]
-        name_box = (int(w * 0.09), int(h * 0.68) + ny0, int(w * 0.42), int(h * 0.68) + ny1)
-        id_box = (int(w * 0.15), int(h * 0.68) + iy0, int(w * 0.36), int(h * 0.68) + iy1)
-        role_box = (int(w * 0.09), name_box[3] + 4, int(w * 0.42), id_box[1] - 4)
-    else:
-        name_box = (int(w * 0.09), int(h * 0.715), int(w * 0.42), int(h * 0.770))
-        role_box = (int(w * 0.09), int(h * 0.772), int(w * 0.42), int(h * 0.822))
-        id_box = (int(w * 0.15), int(h * 0.832), int(w * 0.36), int(h * 0.880))
-
-    return photo_box, name_box, role_box, id_box
+    return (int(w * 0.145), int(h * 0.305), int(w * 0.355), int(h * 0.665))
 
 
 def paste_photo_autofit(card: Image.Image, photo: Image.Image, box: tuple[int, int, int, int], radius: int = 14) -> Image.Image:
@@ -114,16 +88,18 @@ def paste_photo_autofit(card: Image.Image, photo: Image.Image, box: tuple[int, i
 
 def fit_font_to_box(draw: ImageDraw.ImageDraw, text: str, box: tuple[int, int, int, int], bold: bool, max_ratio: float = 0.62):
     x0, y0, x1, y1 = box
-    max_w = max(10, (x1 - x0) * 0.90)
-    max_h = max(10, (y1 - y0) * max_ratio)
+    max_w = max(20, (x1 - x0) * 0.92)
+    max_h = max(14, (y1 - y0) * max_ratio)
 
-    lo, hi = 10, int(max_h)
+    lo, hi = 12, max(16, int(max_h))
     best = load_font(lo, bold=bold)
     while lo <= hi:
         mid = (lo + hi) // 2
         f = load_font(mid, bold=bold)
         bbox = draw.textbbox((0, 0), text, font=f)
-        if (bbox[2] - bbox[0]) <= max_w and (bbox[3] - bbox[1]) <= max_h:
+        tw = bbox[2] - bbox[0]
+        th = bbox[3] - bbox[1]
+        if tw <= max_w and th <= max_h:
             best = f
             lo = mid + 1
         else:
@@ -131,22 +107,36 @@ def fit_font_to_box(draw: ImageDraw.ImageDraw, text: str, box: tuple[int, int, i
     return best
 
 
-def draw_centered_text(draw: ImageDraw.ImageDraw, text: str, box: tuple[int, int, int, int], font, fill):
+def draw_centered_text(draw: ImageDraw.ImageDraw, text: str, box: tuple[int, int, int, int], font, fill, stroke_fill=None, stroke_width=0):
     x0, y0, x1, y1 = box
-    bbox = draw.textbbox((0, 0), text, font=font)
+    bbox = draw.textbbox((0, 0), text, font=font, stroke_width=stroke_width)
     tw = bbox[2] - bbox[0]
     th = bbox[3] - bbox[1]
     tx = x0 + (x1 - x0 - tw) / 2 - bbox[0]
     ty = y0 + (y1 - y0 - th) / 2 - bbox[1]
-    draw.text((tx, ty), text, font=font, fill=fill)
+    draw.text(
+        (tx, ty),
+        text,
+        font=font,
+        fill=fill,
+        stroke_fill=stroke_fill,
+        stroke_width=stroke_width,
+    )
 
 
 def generate_card(template: Image.Image, photo: Image.Image | None, nama: str, jabatan: str, id_karyawan: str) -> Image.Image:
     card = template.copy().convert("RGBA")
-    photo_box, name_box, role_box, id_box = detect_layout_boxes(card)
+    w, h = card.size
 
+    # 1. Foto otomatis masuk & menyesuaikan bingkai putih
+    photo_box = detect_photo_box(card)
     if photo is not None:
         card = paste_photo_autofit(card, photo, photo_box, radius=14)
+
+    # 2. Area teks proporsional pada kartu depan (kiri) - tanpa menimpa/menutup template
+    name_box = (int(w * 0.095), int(h * 0.708), int(w * 0.425), int(h * 0.768))
+    role_box = (int(w * 0.095), int(h * 0.770), int(w * 0.425), int(h * 0.823))
+    id_box = (int(w * 0.195), int(h * 0.832), int(w * 0.375), int(h * 0.880))
 
     draw = ImageDraw.Draw(card)
 
@@ -155,19 +145,40 @@ def generate_card(template: Image.Image, photo: Image.Image | None, nama: str, j
     id_clean = id_karyawan.strip()
 
     if nama_clean:
-        f_name = fit_font_to_box(draw, nama_clean, name_box, bold=True, max_ratio=0.62)
-        draw_centered_text(draw, nama_clean, name_box, f_name, fill=(255, 255, 255, 255))
+        f_name = fit_font_to_box(draw, nama_clean, name_box, bold=True, max_ratio=0.65)
+        draw_centered_text(
+            draw,
+            nama_clean,
+            name_box,
+            f_name,
+            fill=(255, 255, 255, 255),
+            stroke_fill=(5, 45, 105, 255),
+            stroke_width=2,
+        )
 
     if jabatan_clean:
-        f_role = fit_font_to_box(draw, jabatan_clean, role_box, bold=True, max_ratio=0.60)
-        draw_centered_text(draw, jabatan_clean, role_box, f_role, fill=(10, 55, 115, 255))
+        f_role = fit_font_to_box(draw, jabatan_clean, role_box, bold=True, max_ratio=0.62)
+        draw_centered_text(
+            draw,
+            jabatan_clean,
+            role_box,
+            f_role,
+            fill=(10, 55, 115, 255),
+            stroke_fill=(255, 255, 255, 255),
+            stroke_width=2,
+        )
 
     if id_clean:
-        # Geser sedikit ke kanan agar tidak menumpuk prefix "ID :" bawaan bar biru template
-        ix0, iy0, ix1, iy1 = id_box
-        id_value_box = (ix0 + int((ix1 - ix0) * 0.22), iy0, ix1, iy1)
-        f_id = fit_font_to_box(draw, id_clean, id_value_box, bold=True, max_ratio=0.60)
-        draw_centered_text(draw, id_clean, id_value_box, f_id, fill=(255, 255, 255, 255))
+        f_id = fit_font_to_box(draw, id_clean, id_box, bold=True, max_ratio=0.62)
+        draw_centered_text(
+            draw,
+            id_clean,
+            id_box,
+            f_id,
+            fill=(255, 255, 255, 255),
+            stroke_fill=(5, 45, 105, 255),
+            stroke_width=2,
+        )
 
     return card
 
