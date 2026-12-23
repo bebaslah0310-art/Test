@@ -50,8 +50,8 @@ def _find_runs(mask_1d: np.ndarray, min_len: int = 12):
 
 def detect_photo_box(arr: np.ndarray) -> tuple[int, int, int, int]:
     h, w, _ = arr.shape
-    roi_x0, roi_x1 = int(w * 0.14), int(w * 0.42)
-    roi_y0, roi_y1 = int(h * 0.27), int(h * 0.67)
+    roi_x0, roi_x1 = int(w * 0.14), int(w * 0.44)
+    roi_y0, roi_y1 = int(h * 0.25), int(h * 0.68)
     roi = arr[roi_y0:roi_y1, roi_x0:roi_x1]
 
     white_mask = (roi[:, :, 0] > 235) & (roi[:, :, 1] > 235) & (roi[:, :, 2] > 235)
@@ -63,52 +63,47 @@ def detect_photo_box(arr: np.ndarray) -> tuple[int, int, int, int]:
         cx0, cx1 = c_runs[0]
         return (roi_x0 + cx0, roi_y0 + ry0, roi_x0 + cx1, roi_y0 + ry1)
 
-    return (int(w * 0.18), int(h * 0.30), int(w * 0.37), int(h * 0.63))
+    return (int(w * 0.185), int(h * 0.285), int(w * 0.385), int(h * 0.645))
 
 
-def detect_bars_on_left_card(arr: np.ndarray, photo_y1: int):
-    """
-    Mencari batas kiri/kanan dan atas/bawah dari:
-    - name_bar: bar biru lebar di bawah foto
-    - role_bar: area kapsul putih di antara name_bar dan id_bar
-    - id_bar: kapsul biru kecil di bawah role_bar
-    """
+def detect_bars_on_left_card(arr: np.ndarray, photo_box: tuple[int, int, int, int]):
     h, w, _ = arr.shape
-    x0_search, x1_search = int(w * 0.05), int(w * 0.47)
-    y0_search = max(photo_y1 + 6, int(h * 0.64))
+    px0, _, px1, py1 = photo_box
+    card_center_x = (px0 + px1) // 2
+    card_w = max(120, px1 - px0)
+
+    x0_search = max(0, card_center_x - int(card_w * 0.90))
+    x1_search = min(w, card_center_x + int(card_w * 0.90))
+    y0_search = max(py1 + 6, int(h * 0.64))
     y1_search = int(h * 0.88)
 
     roi = arr[y0_search:y1_search, x0_search:x1_search]
     blue_mask = (roi[:, :, 2] > 105) & (roi[:, :, 2] > roi[:, :, 0] + 35)
-    row_runs = _find_runs(blue_mask.mean(axis=1) > 0.28, min_len=14)
+    row_runs = _find_runs(blue_mask.mean(axis=1) > 0.25, min_len=14)
 
+    bar_half = int(card_w * 0.82)
     if len(row_runs) >= 2:
         ny0, ny1 = row_runs[0]
         iy0, iy1 = row_runs[-1]
-
         name_y0, name_y1 = y0_search + ny0, y0_search + ny1
         id_y0, id_y1 = y0_search + iy0, y0_search + iy1
 
-        name_cols = _find_runs(blue_mask[ny0:ny1, :].mean(axis=0) > 0.35, min_len=30)
-        if name_cols:
-            nx0, nx1 = x0_search + name_cols[0][0], x0_search + name_cols[-1][1]
-        else:
-            nx0, nx1 = int(w * 0.11), int(w * 0.43)
-
         id_cols = _find_runs(blue_mask[iy0:iy1, :].mean(axis=0) > 0.35, min_len=20)
         if id_cols:
-            ix0, ix1 = x0_search + id_cols[0][0], x0_search + id_cols[-1][1]
+            best_id = min(id_cols, key=lambda r: abs((x0_search + (r[0] + r[1]) / 2) - card_center_x))
+            ix0, ix1 = x0_search + best_id[0], x0_search + best_id[1]
         else:
-            ix0, ix1 = int(w * 0.20), int(w * 0.42)
+            ix0 = card_center_x - int(card_w * 0.45)
+            ix1 = card_center_x + int(card_w * 0.45)
 
-        name_bar = (nx0, name_y0, nx1, name_y1)
+        name_bar = (card_center_x - bar_half, name_y0, card_center_x + bar_half, name_y1)
+        role_bar = (card_center_x - bar_half, name_y1 + 2, card_center_x + bar_half, max(name_y1 + 18, id_y0 - 2))
         id_bar = (ix0, id_y0, ix1, id_y1)
-        role_bar = (nx0, name_y1 + 2, nx1, max(name_y1 + 18, id_y0 - 2))
         return name_bar, role_bar, id_bar
 
-    name_bar = (int(w * 0.11), int(h * 0.675), int(w * 0.43), int(h * 0.732))
-    role_bar = (int(w * 0.11), int(h * 0.735), int(w * 0.43), int(h * 0.785))
-    id_bar = (int(w * 0.20), int(h * 0.798), int(w * 0.42), int(h * 0.846))
+    name_bar = (card_center_x - bar_half, int(h * 0.665), card_center_x + bar_half, int(h * 0.725))
+    role_bar = (card_center_x - bar_half, int(h * 0.728), card_center_x + bar_half, int(h * 0.780))
+    id_bar = (card_center_x - int(card_w * 0.45), int(h * 0.795), card_center_x + int(card_w * 0.45), int(h * 0.845))
     return name_bar, role_bar, id_bar
 
 
@@ -134,7 +129,7 @@ def paste_photo_autofit(card: Image.Image, photo: Image.Image, box: tuple[int, i
 def fit_font_to_box(draw: ImageDraw.ImageDraw, text: str, box: tuple[int, int, int, int], bold: bool, min_size: int, max_size: int):
     x0, y0, x1, y1 = box
     max_w = max(16, (x1 - x0) * 0.92)
-    max_h = max(14, (y1 - y0) * 0.74)
+    max_h = max(14, (y1 - y0) * 0.72)
 
     lo = max(10, min_size)
     hi = max(lo + 4, max_size)
@@ -171,7 +166,7 @@ def generate_card(template: Image.Image, photo: Image.Image | None, nama: str, j
     if photo is not None:
         card = paste_photo_autofit(card, photo, photo_box, radius=16)
 
-    name_bar, role_bar, id_bar = detect_bars_on_left_card(arr, photo_box[3])
+    name_bar, role_bar, id_bar = detect_bars_on_left_card(arr, photo_box)
     draw = ImageDraw.Draw(card)
 
     nama_clean = nama.strip().upper()
@@ -179,18 +174,19 @@ def generate_card(template: Image.Image, photo: Image.Image | None, nama: str, j
     id_clean = id_karyawan.strip().upper()
 
     if nama_clean:
-        f_name = fit_font_to_box(draw, nama_clean, name_bar, bold=True, min_size=16, max_size=max(28, int(h * 0.040)))
+        f_name = fit_font_to_box(draw, nama_clean, name_bar, bold=True, min_size=16, max_size=max(28, int(h * 0.038)))
         draw_centered_text(draw, nama_clean, name_bar, f_name, fill=(255, 255, 255, 255))
 
     if jabatan_clean:
-        f_role = fit_font_to_box(draw, jabatan_clean, role_bar, bold=True, min_size=14, max_size=max(24, int(h * 0.034)))
+        f_role = fit_font_to_box(draw, jabatan_clean, role_bar, bold=True, min_size=14, max_size=max(24, int(h * 0.032)))
         draw_centered_text(draw, jabatan_clean, role_bar, f_role, fill=(10, 55, 115, 255))
 
     if id_clean:
         ix0, iy0, ix1, iy1 = id_bar
-        # Sisakan ruang di sebelah kiri untuk label "ID :" bawaan template
-        id_value_box = (ix0 + int((ix1 - ix0) * 0.34), iy0, ix1 - int((ix1 - ix0) * 0.04), iy1)
-        f_id = fit_font_to_box(draw, id_clean, id_value_box, bold=True, min_size=11, max_size=max(20, int(h * 0.026)))
+        id_w = ix1 - ix0
+        # Sisakan ruang di kiri untuk label "ID :" bawaan template & padding aman di kanan
+        id_value_box = (ix0 + int(id_w * 0.30), iy0, ix1 - int(id_w * 0.06), iy1)
+        f_id = fit_font_to_box(draw, id_clean, id_value_box, bold=True, min_size=10, max_size=max(16, int(h * 0.020)))
         draw_centered_text(draw, id_clean, id_value_box, f_id, fill=(255, 255, 255, 255))
 
     return card
