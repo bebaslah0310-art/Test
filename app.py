@@ -30,25 +30,67 @@ def load_font(size: int, bold: bool = False):
     return ImageFont.load_default()
 
 
-def detect_photo_box(template: Image.Image) -> tuple[int, int, int, int]:
+def _find_runs(mask_1d: np.ndarray, min_len: int = 12):
+    runs = []
+    start = None
+    for i, val in enumerate(mask_1d):
+        if val and start is None:
+            start = i
+        elif not val and start is not None:
+            if i - start >= min_len:
+                runs.append((start, i - 1))
+            start = None
+    if start is not None and len(mask_1d) - start >= min_len:
+        runs.append((start, len(mask_1d) - 1))
+    return runs
+
+
+def detect_layout_boxes(template: Image.Image):
+    """
+    Deteksi otomatis kotak foto, bar nama, area jabatan, dan area ID
+    pada kartu bagian depan (sisi kiri template kosong).
+    """
     arr = np.array(template.convert("RGB"))
     h, w, _ = arr.shape
 
-    sx0, sx1 = int(w * 0.08), int(w * 0.42)
-    sy0, sy1 = int(h * 0.25), int(h * 0.72)
-    roi = arr[sy0:sy1, sx0:sx1]
+    # Batas horizontal kartu depan (kiri)
+    card_x0, card_x1 = int(w * 0.04), int(w * 0.47)
 
-    white_mask = (roi[:, :, 0] > 240) & (roi[:, :, 1] > 240) & (roi[:, :, 2] > 240)
-    row_ratio = white_mask.mean(axis=1)
-    col_ratio = white_mask.mean(axis=0)
+    # 1. Kotak foto putih
+    photo_roi = arr[int(h * 0.25) : int(h * 0.72), int(w * 0.08) : int(w * 0.42)]
+    white_mask = (photo_roi[:, :, 0] > 240) & (photo_roi[:, :, 1] > 240) & (photo_roi[:, :, 2] > 240)
+    r_runs = _find_runs(white_mask.mean(axis=1) > 0.55, min_len=30)
+    c_runs = _find_runs(white_mask.mean(axis=0) > 0.55, min_len=30)
 
-    rows = np.where(row_ratio > 0.55)[0]
-    cols = np.where(col_ratio > 0.55)[0]
+    if r_runs and c_runs:
+        ry0, ry1 = r_runs[0]
+        cx0, cx1 = c_runs[0]
+        photo_box = (
+            int(w * 0.08) + cx0,
+            int(h * 0.25) + ry0,
+            int(w * 0.08) + cx1,
+            int(h * 0.25) + ry1,
+        )
+    else:
+        photo_box = (int(w * 0.145), int(h * 0.305), int(w * 0.355), int(h * 0.665))
 
-    if len(rows) > 20 and len(cols) > 20:
-        return (sx0 + int(cols[0]), sy0 + int(rows[0]), sx0 + int(cols[-1]), sy0 + int(rows[-1]))
+    # 2. Deteksi 2 bar biru (nama & ID) di bawah foto
+    bar_roi = arr[int(h * 0.68) : int(h * 0.90), card_x0:card_x1]
+    blue_mask = (bar_roi[:, :, 2] > 120) & (bar_roi[:, :, 2] > bar_roi[:, :, 0] + 45)
+    bar_runs = _find_runs(blue_mask.mean(axis=1) > 0.35, min_len=16)
 
-    return (int(w * 0.145), int(h * 0.305), int(w * 0.355), int(h * 0.665))
+    if len(bar_runs) >= 2:
+        ny0, ny1 = bar_runs[0]
+        iy0, iy1 = bar_runs[-1]
+        name_box = (int(w * 0.09), int(h * 0.68) + ny0, int(w * 0.42), int(h * 0.68) + ny1)
+        id_box = (int(w * 0.15), int(h * 0.68) + iy0, int(w * 0.36), int(h * 0.68) + iy1)
+        role_box = (int(w * 0.09), name_box[3] + 4, int(w * 0.42), id_box[1] - 4)
+    else:
+        name_box = (int(w * 0.09), int(h * 0.715), int(w * 0.42), int(h * 0.770))
+        role_box = (int(w * 0.09), int(h * 0.772), int(w * 0.42), int(h * 0.822))
+        id_box = (int(w * 0.15), int(h * 0.832), int(w * 0.36), int(h * 0.880))
+
+    return photo_box, name_box, role_box, id_box
 
 
 def paste_photo_autofit(card: Image.Image, photo: Image.Image, box: tuple[int, int, int, int], radius: int = 14) -> Image.Image:
@@ -70,26 +112,23 @@ def paste_photo_autofit(card: Image.Image, photo: Image.Image, box: tuple[int, i
     return card
 
 
-def fit_font_to_box(draw: ImageDraw.ImageDraw, text: str, box: tuple[int, int, int, int], bold: bool, max_ratio: float = 0.65):
+def fit_font_to_box(draw: ImageDraw.ImageDraw, text: str, box: tuple[int, int, int, int], bold: bool, max_ratio: float = 0.62):
     x0, y0, x1, y1 = box
-    max_w = max(10, (x1 - x0) * 0.92)
+    max_w = max(10, (x1 - x0) * 0.90)
     max_h = max(10, (y1 - y0) * max_ratio)
 
-    hi = int(max_h)
-    lo = 10
-    best_font = load_font(lo, bold=bold)
+    lo, hi = 10, int(max_h)
+    best = load_font(lo, bold=bold)
     while lo <= hi:
         mid = (lo + hi) // 2
         f = load_font(mid, bold=bold)
         bbox = draw.textbbox((0, 0), text, font=f)
-        tw = bbox[2] - bbox[0]
-        th = bbox[3] - bbox[1]
-        if tw <= max_w and th <= max_h:
-            best_font = f
+        if (bbox[2] - bbox[0]) <= max_w and (bbox[3] - bbox[1]) <= max_h:
+            best = f
             lo = mid + 1
         else:
             hi = mid - 1
-    return best_font
+    return best
 
 
 def draw_centered_text(draw: ImageDraw.ImageDraw, text: str, box: tuple[int, int, int, int], font, fill):
@@ -102,133 +141,57 @@ def draw_centered_text(draw: ImageDraw.ImageDraw, text: str, box: tuple[int, int
     draw.text((tx, ty), text, font=font, fill=fill)
 
 
-def generate_card(
-    template: Image.Image,
-    photo: Image.Image | None,
-    nama: str,
-    jabatan: str,
-    id_karyawan: str,
-    photo_box: tuple[int, int, int, int],
-    corner_radius: int,
-    add_text: bool,
-    cover_old_text: bool,
-    show_guides: bool,
-    offsets: dict,
-) -> Image.Image:
+def generate_card(template: Image.Image, photo: Image.Image | None, nama: str, jabatan: str, id_karyawan: str) -> Image.Image:
     card = template.copy().convert("RGBA")
-    w, h = card.size
+    photo_box, name_box, role_box, id_box = detect_layout_boxes(card)
 
     if photo is not None:
-        card = paste_photo_autofit(card, photo, photo_box, radius=corner_radius)
-
-    # Kotak teks di kartu kiri (sesuai proporsi template)
-    name_box = (
-        int(w * 0.085 + offsets["nx"]),
-        int(h * 0.715 + offsets["ny"]),
-        int(w * 0.415 + offsets["nx"]),
-        int(h * 0.770 + offsets["ny"]),
-    )
-    role_box = (
-        int(w * 0.085 + offsets["rx"]),
-        int(h * 0.772 + offsets["ry"]),
-        int(w * 0.415 + offsets["rx"]),
-        int(h * 0.822 + offsets["ry"]),
-    )
-    id_box = (
-        int(w * 0.145 + offsets["ix"]),
-        int(h * 0.832 + offsets["iy"]),
-        int(w * 0.355 + offsets["ix"]),
-        int(h * 0.880 + offsets["iy"]),
-    )
+        card = paste_photo_autofit(card, photo, photo_box, radius=14)
 
     draw = ImageDraw.Draw(card)
 
-    if add_text:
-        if cover_old_text:
-            draw.rounded_rectangle(name_box, radius=10, fill=(5, 58, 128, 255))
-            draw.rounded_rectangle(role_box, radius=6, fill=(255, 255, 255, 255))
-            draw.rounded_rectangle(id_box, radius=10, fill=(5, 58, 128, 255))
+    nama_clean = nama.strip().upper()
+    jabatan_clean = jabatan.strip()
+    id_clean = id_karyawan.strip()
 
-        nama_clean = nama.strip().upper()
-        jabatan_clean = jabatan.strip()
-        id_clean = f"ID : {id_karyawan.strip()}"
+    if nama_clean:
+        f_name = fit_font_to_box(draw, nama_clean, name_box, bold=True, max_ratio=0.62)
+        draw_centered_text(draw, nama_clean, name_box, f_name, fill=(255, 255, 255, 255))
 
-        if nama_clean:
-            f_name = fit_font_to_box(draw, nama_clean, name_box, bold=True, max_ratio=0.65)
-            draw_centered_text(draw, nama_clean, name_box, f_name, fill=(255, 255, 255, 255))
+    if jabatan_clean:
+        f_role = fit_font_to_box(draw, jabatan_clean, role_box, bold=True, max_ratio=0.60)
+        draw_centered_text(draw, jabatan_clean, role_box, f_role, fill=(10, 55, 115, 255))
 
-        if jabatan_clean:
-            f_role = fit_font_to_box(draw, jabatan_clean, role_box, bold=True, max_ratio=0.62)
-            draw_centered_text(draw, jabatan_clean, role_box, f_role, fill=(10, 55, 115, 255))
-
-        if id_karyawan.strip():
-            f_id = fit_font_to_box(draw, id_clean, id_box, bold=True, max_ratio=0.62)
-            draw_centered_text(draw, id_clean, id_box, f_id, fill=(255, 255, 255, 255))
-
-    if show_guides:
-        draw.rectangle(photo_box, outline=(255, 0, 0, 255), width=3)
-        draw.rectangle(name_box, outline=(0, 255, 0, 255), width=2)
-        draw.rectangle(role_box, outline=(255, 165, 0, 255), width=2)
-        draw.rectangle(id_box, outline=(0, 255, 255, 255), width=2)
+    if id_clean:
+        # Geser sedikit ke kanan agar tidak menumpuk prefix "ID :" bawaan bar biru template
+        ix0, iy0, ix1, iy1 = id_box
+        id_value_box = (ix0 + int((ix1 - ix0) * 0.22), iy0, ix1, iy1)
+        f_id = fit_font_to_box(draw, id_clean, id_value_box, bold=True, max_ratio=0.60)
+        draw_centered_text(draw, id_clean, id_value_box, f_id, fill=(255, 255, 255, 255))
 
     return card
 
 
 st.title("🪪 Kaumpandak City Waterpark — ID Card Generator")
-st.caption("Upload foto pegawai dan atur posisi teks bila perlu.")
+st.caption("Otomatis menyesuaikan foto dan teks ke template kosong.")
 
 if not TEMPLATE_PATH.exists():
     st.error(f"Template tidak ditemukan di `{TEMPLATE_PATH}`.")
     st.stop()
 
 template_img = Image.open(TEMPLATE_PATH).copy()
-W, H = template_img.size
-auto_box = detect_photo_box(template_img)
 
 col_form, col_preview = st.columns([1, 1.35], gap="large")
 
 with col_form:
-    st.subheader("Upload & Data Karyawan")
+    st.subheader("Data Karyawan")
     foto_file = st.file_uploader("Upload Foto Pegawai", type=["png", "jpg", "jpeg", "webp"])
-
-    add_text = st.checkbox("Tulis ulang Nama / Jabatan / ID", value=True)
-    cover_old_text = st.checkbox("Tutup teks lama pada template", value=True, disabled=not add_text)
-    show_guides = st.checkbox("Tampilkan garis kotak panduan (untuk kalibrasi)", value=False)
-
-    nama = st.text_input("Nama Karyawan", value="REZA MAULANA", disabled=not add_text)
-    jabatan = st.text_input("Jabatan", value="Staff Operasional", disabled=not add_text)
-    id_karyawan = st.text_input("ID Karyawan", value="KWP-03", disabled=not add_text)
-
-    with st.expander("Kalibrasi Posisi Foto & Teks (px)", expanded=False):
-        p_x0 = st.number_input("Foto X0", 0, W, auto_box[0])
-        p_y0 = st.number_input("Foto Y0", 0, H, auto_box[1])
-        p_x1 = st.number_input("Foto X1", 0, W, auto_box[2])
-        p_y1 = st.number_input("Foto Y1", 0, H, auto_box[3])
-        corner_radius = st.slider("Lengkungan Sudut Foto", 0, 40, 14)
-
-        nx = st.slider("Geser Nama X", -150, 150, 0)
-        ny = st.slider("Geser Nama Y", -150, 150, 0)
-        rx = st.slider("Geser Jabatan X", -150, 150, 0)
-        ry = st.slider("Geser Jabatan Y", -150, 150, 0)
-        ix = st.slider("Geser ID X", -150, 150, 0)
-        iy = st.slider("Geser ID Y", -150, 150, 0)
+    nama = st.text_input("Nama Karyawan", value="REZA MAULANA")
+    jabatan = st.text_input("Jabatan", value="Staff Operasional")
+    id_karyawan = st.text_input("ID Karyawan", value="KWP-03")
 
 photo_img = Image.open(foto_file) if foto_file else None
-offsets = {"nx": nx, "ny": ny, "rx": rx, "ry": ry, "ix": ix, "iy": iy}
-
-result = generate_card(
-    template=template_img,
-    photo=photo_img,
-    nama=nama,
-    jabatan=jabatan,
-    id_karyawan=id_karyawan,
-    photo_box=(int(p_x0), int(p_y0), int(p_x1), int(p_y1)),
-    corner_radius=corner_radius,
-    add_text=add_text,
-    cover_old_text=cover_old_text,
-    show_guides=show_guides,
-    offsets=offsets,
-)
+result = generate_card(template_img, photo_img, nama, jabatan, id_karyawan)
 
 with col_preview:
     st.subheader("Preview Hasil")
@@ -239,7 +202,7 @@ with col_preview:
     st.download_button(
         label="⬇️ Download ID Card (PNG)",
         data=buf.getvalue(),
-        file_name=f"ID_{(id_karyawan.strip() or 'karyawan')}_{nama.strip().replace(' ', '_')}.png",
+        file_name=f"ID_{(id_karyawan.strip() or 'karyawan')}_{(nama.strip().replace(' ', '_') or 'pegawai')}.png",
         mime="image/png",
         type="primary",
     )
