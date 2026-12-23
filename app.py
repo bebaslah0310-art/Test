@@ -48,97 +48,22 @@ def _find_runs(mask_1d: np.ndarray, min_len: int = 12):
     return runs
 
 
-def detect_left_card_bounds(arr: np.ndarray) -> tuple[int, int, int, int]:
-    """Deteksi batas horizontal kartu kiri (depan) pada template."""
+def detect_photo_box(arr: np.ndarray) -> tuple[int, int, int, int]:
     h, w, _ = arr.shape
-    mid_y = arr[int(h * 0.50), :, :]
-    non_white = (mid_y[:, 0] < 245) | (mid_y[:, 1] < 245) | (mid_y[:, 2] < 245)
-    runs = _find_runs(non_white, min_len=int(w * 0.20))
-    if runs:
-        x0, x1 = runs[0]
-        return (x0, 0, x1, h)
-    return (0, 0, int(w * 0.48), h)
-
-
-def detect_photo_box(arr: np.ndarray, card_x0: int, card_x1: int) -> tuple[int, int, int, int]:
-    """Deteksi kotak putih tempat foto di kartu kiri."""
-    h, _, _ = arr.shape
-    cx_mid = (card_x0 + card_x1) // 2
-    roi_x0 = card_x0 + int((card_x1 - card_x0) * 0.16)
-    roi_x1 = card_x0 + int((card_x1 - card_x0) * 0.84)
-    roi_y0 = int(h * 0.26)
-    roi_y1 = int(h * 0.68)
-
+    roi_x0, roi_x1 = int(w * 0.14), int(w * 0.41)
+    roi_y0, roi_y1 = int(h * 0.27), int(h * 0.67)
     roi = arr[roi_y0:roi_y1, roi_x0:roi_x1]
-    white_mask = (roi[:, :, 0] > 235) & (roi[:, :, 1] > 235) & (roi[:, :, 2] > 235)
 
+    white_mask = (roi[:, :, 0] > 235) & (roi[:, :, 1] > 235) & (roi[:, :, 2] > 235)
     r_runs = _find_runs(white_mask.mean(axis=1) > 0.60, min_len=30)
     c_runs = _find_runs(white_mask.mean(axis=0) > 0.60, min_len=30)
 
     if r_runs and c_runs:
-        # Pilih run yang paling dekat tengah kartu
-        best_c = min(c_runs, key=lambda r: abs((roi_x0 + (r[0] + r[1]) / 2) - cx_mid))
         ry0, ry1 = r_runs[0]
-        return (roi_x0 + best_c[0], roi_y0 + ry0, roi_x0 + best_c[1], roi_y0 + ry1)
+        cx0, cx1 = c_runs[0]
+        return (roi_x0 + cx0, roi_y0 + ry0, roi_x0 + cx1, roi_y0 + ry1)
 
-    cw = card_x1 - card_x0
-    return (card_x0 + int(cw * 0.19), int(h * 0.30), card_x0 + int(cw * 0.81), int(h * 0.64))
-
-
-def detect_text_boxes(arr: np.ndarray, card_x0: int, card_x1: int, photo_y1: int):
-    """
-    Deteksi otomatis:
-    - name_box: bar biru lebar di bawah foto
-    - role_box: kapsul putih tepat di bawah bar nama
-    - id_box: kapsul biru kecil di bawah kapsul jabatan
-    """
-    h, _, _ = arr.shape
-    cw = card_x1 - card_x0
-    cx_mid = (card_x0 + card_x1) // 2
-
-    search_y0 = max(photo_y1 + 6, int(h * 0.63))
-    search_y1 = int(h * 0.88)
-    roi = arr[search_y0:search_y1, card_x0:card_x1]
-
-    # Mask biru tua/menengah (bar nama & kapsul ID)
-    blue_mask = (roi[:, :, 2] > 100) & (roi[:, :, 2] > roi[:, :, 0] + 35)
-    blue_runs = _find_runs(blue_mask.mean(axis=1) > 0.30, min_len=14)
-
-    if len(blue_runs) >= 2:
-        ny0, ny1 = blue_runs[0]
-        iy0, iy1 = blue_runs[-1]
-
-        name_y0, name_y1 = search_y0 + ny0, search_y0 + ny1
-        id_y0, id_y1 = search_y0 + iy0, search_y0 + iy1
-
-        # Lebar horizontal aktual bar nama
-        name_row = blue_mask[ny0:ny1, :].mean(axis=0) > 0.35
-        n_cols = _find_runs(name_row, min_len=20)
-        if n_cols:
-            best_n = min(n_cols, key=lambda r: abs((card_x0 + (r[0] + r[1]) / 2) - cx_mid))
-            name_x0, name_x1 = card_x0 + best_n[0], card_x0 + best_n[1]
-        else:
-            name_x0, name_x1 = card_x0 + int(cw * 0.12), card_x1 - int(cw * 0.12)
-
-        # Lebar horizontal aktual kapsul ID
-        id_row = blue_mask[iy0:iy1, :].mean(axis=0) > 0.35
-        i_cols = _find_runs(id_row, min_len=16)
-        if i_cols:
-            best_i = min(i_cols, key=lambda r: abs((card_x0 + (r[0] + r[1]) / 2) - cx_mid))
-            id_x0, id_x1 = card_x0 + best_i[0], card_x0 + best_i[1]
-        else:
-            id_x0, id_x1 = cx_mid - int(cw * 0.24), cx_mid + int(cw * 0.24)
-
-        name_box = (name_x0, name_y0, name_x1, name_y1)
-        id_box = (id_x0, id_y0, id_x1, id_y1)
-        role_box = (name_x0, name_y1 + 3, name_x1, max(name_y1 + 24, id_y0 - 3))
-        return name_box, role_box, id_box
-
-    # Fallback proporsi kartu kiri (sesuai referensi aaaa.png)
-    name_box = (card_x0 + int(cw * 0.12), int(h * 0.665), card_x1 - int(cw * 0.12), int(h * 0.725))
-    role_box = (card_x0 + int(cw * 0.12), int(h * 0.728), card_x1 - int(cw * 0.12), int(h * 0.780))
-    id_box = (cx_mid - int(cw * 0.24), int(h * 0.795), cx_mid + int(cw * 0.24), int(h * 0.845))
-    return name_box, role_box, id_box
+    return (int(w * 0.18), int(h * 0.30), int(w * 0.37), int(h * 0.63))
 
 
 def paste_photo_autofit(card: Image.Image, photo: Image.Image, box: tuple[int, int, int, int], radius: int = 16) -> Image.Image:
@@ -196,18 +121,20 @@ def generate_card(template: Image.Image, photo: Image.Image | None, nama: str, j
     arr = np.array(card.convert("RGB"))
     h, w, _ = arr.shape
 
-    card_x0, _, card_x1, _ = detect_left_card_bounds(arr)
-    photo_box = detect_photo_box(arr, card_x0, card_x1)
-    name_box, role_box, id_box = detect_text_boxes(arr, card_x0, card_x1, photo_box[3])
-
+    photo_box = detect_photo_box(arr)
     if photo is not None:
         card = paste_photo_autofit(card, photo, photo_box, radius=16)
+
+    # Koordinat tetap pada kartu kiri (disesuaikan dengan template kosong & referensi aaaa.png)
+    name_box = (int(w * 0.115), int(h * 0.678), int(w * 0.435), int(h * 0.734))
+    role_box = (int(w * 0.115), int(h * 0.738), int(w * 0.435), int(h * 0.786))
+    id_box = (int(w * 0.275), int(h * 0.798), int(w * 0.415), int(h * 0.844))
 
     draw = ImageDraw.Draw(card)
 
     nama_clean = nama.strip().upper()
     jabatan_clean = jabatan.strip()
-    id_clean = id_karyawan.strip()
+    id_clean = id_karyawan.strip().upper()
 
     if nama_clean:
         f_name = fit_font_to_box(draw, nama_clean, name_box, bold=True, min_size=18, max_size=max(30, int(h * 0.042)))
@@ -218,9 +145,8 @@ def generate_card(template: Image.Image, photo: Image.Image | None, nama: str, j
         draw_centered_text(draw, jabatan_clean, role_box, f_role, fill=(10, 55, 115, 255))
 
     if id_clean:
-        id_text = id_clean if id_clean.upper().startswith("ID") else f"ID : {id_clean}"
-        f_id = fit_font_to_box(draw, id_text, id_box, bold=True, min_size=14, max_size=max(24, int(h * 0.030)))
-        draw_centered_text(draw, id_text, id_box, f_id, fill=(255, 255, 255, 255))
+        f_id = fit_font_to_box(draw, id_clean, id_box, bold=True, min_size=14, max_size=max(24, int(h * 0.030)))
+        draw_centered_text(draw, id_clean, id_box, f_id, fill=(255, 255, 255, 255))
 
     return card
 
@@ -241,7 +167,7 @@ with col_form:
     foto_file = st.file_uploader("Upload Foto Pegawai", type=["png", "jpg", "jpeg", "webp"])
     nama = st.text_input("Nama Karyawan", value="REZA MAULANA")
     jabatan = st.text_input("Jabatan", value="Staff Operasional")
-    id_karyawan = st.text_input("ID Karyawan", value="KWP-03")
+    id_karyawan = st.text_input("ID Karyawan", value="KCW-003")
 
 photo_img = Image.open(foto_file) if foto_file else None
 result = generate_card(template_img, photo_img, nama, jabatan, id_karyawan)
