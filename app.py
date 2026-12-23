@@ -1,6 +1,5 @@
 from io import BytesIO
 from pathlib import Path
-import numpy as np
 import streamlit as st
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
@@ -33,78 +32,15 @@ def load_font(size: int, bold: bool = False):
         return ImageFont.load_default()
 
 
-def _find_runs(mask_1d: np.ndarray, min_len: int = 12):
-    runs = []
-    start = None
-    for i, val in enumerate(mask_1d):
-        if val and start is None:
-            start = i
-        elif not val and start is not None:
-            if i - start >= min_len:
-                runs.append((start, i - 1))
-            start = None
-    if start is not None and len(mask_1d) - start >= min_len:
-        runs.append((start, len(mask_1d) - 1))
-    return runs
-
-
-def detect_photo_box(arr: np.ndarray) -> tuple[int, int, int, int]:
-    h, w, _ = arr.shape
-    roi_x0, roi_x1 = int(w * 0.14), int(w * 0.44)
-    roi_y0, roi_y1 = int(h * 0.25), int(h * 0.68)
-    roi = arr[roi_y0:roi_y1, roi_x0:roi_x1]
-
-    white_mask = (roi[:, :, 0] > 235) & (roi[:, :, 1] > 235) & (roi[:, :, 2] > 235)
-    r_runs = _find_runs(white_mask.mean(axis=1) > 0.60, min_len=30)
-    c_runs = _find_runs(white_mask.mean(axis=0) > 0.60, min_len=30)
-
-    if r_runs and c_runs:
-        ry0, ry1 = r_runs[0]
-        cx0, cx1 = c_runs[0]
-        return (roi_x0 + cx0, roi_y0 + ry0, roi_x0 + cx1, roi_y0 + ry1)
-
-    return (int(w * 0.185), int(h * 0.285), int(w * 0.385), int(h * 0.645))
-
-
-def detect_bars_on_left_card(arr: np.ndarray, photo_box: tuple[int, int, int, int]):
-    h, w, _ = arr.shape
-    px0, _, px1, py1 = photo_box
-    card_center_x = (px0 + px1) // 2
-    card_w = max(120, px1 - px0)
-
-    x0_search = max(0, card_center_x - int(card_w * 0.90))
-    x1_search = min(w, card_center_x + int(card_w * 0.90))
-    y0_search = max(py1 + 6, int(h * 0.64))
-    y1_search = int(h * 0.88)
-
-    roi = arr[y0_search:y1_search, x0_search:x1_search]
-    blue_mask = (roi[:, :, 2] > 105) & (roi[:, :, 2] > roi[:, :, 0] + 35)
-    row_runs = _find_runs(blue_mask.mean(axis=1) > 0.25, min_len=14)
-
-    bar_half = int(card_w * 0.84)
-    if len(row_runs) >= 2:
-        ny0, ny1 = row_runs[0]
-        iy0, iy1 = row_runs[-1]
-        name_y0, name_y1 = y0_search + ny0, y0_search + ny1
-        id_y0, id_y1 = y0_search + iy0, y0_search + iy1
-
-        id_cols = _find_runs(blue_mask[iy0:iy1, :].mean(axis=0) > 0.35, min_len=20)
-        if id_cols:
-            best_id = min(id_cols, key=lambda r: abs((x0_search + (r[0] + r[1]) / 2) - card_center_x))
-            ix0, ix1 = x0_search + best_id[0], x0_search + best_id[1]
-        else:
-            ix0 = card_center_x - int(card_w * 0.45)
-            ix1 = card_center_x + int(card_w * 0.45)
-
-        name_bar = (card_center_x - bar_half, name_y0, card_center_x + bar_half, name_y1)
-        role_bar = (card_center_x - bar_half, name_y1 + 2, card_center_x + bar_half, max(name_y1 + 18, id_y0 - 2))
-        id_bar = (ix0, id_y0, ix1, id_y1)
-        return name_bar, role_bar, id_bar
-
-    name_bar = (card_center_x - bar_half, int(h * 0.665), card_center_x + bar_half, int(h * 0.725))
-    role_bar = (card_center_x - bar_half, int(h * 0.728), card_center_x + bar_half, int(h * 0.780))
-    id_bar = (card_center_x - int(card_w * 0.45), int(h * 0.795), card_center_x + int(card_w * 0.45), int(h * 0.845))
-    return name_bar, role_bar, id_bar
+def fit_font(draw: ImageDraw.ImageDraw, text: str, max_w: float, max_h: float, bold: bool, start_size: int, min_size: int = 14):
+    size = start_size
+    while size >= min_size:
+        font = load_font(size, bold=bold)
+        bbox = draw.textbbox((0, 0), text, font=font)
+        if (bbox[2] - bbox[0]) <= max_w and (bbox[3] - bbox[1]) <= max_h:
+            return font
+        size -= 1
+    return load_font(min_size, bold=bold)
 
 
 def paste_photo_autofit(card: Image.Image, photo: Image.Image, box: tuple[int, int, int, int], radius: int = 18) -> Image.Image:
@@ -117,7 +53,7 @@ def paste_photo_autofit(card: Image.Image, photo: Image.Image, box: tuple[int, i
         photo,
         (target_w, target_h),
         method=Image.Resampling.LANCZOS,
-        centering=(0.5, 0.20),
+        centering=(0.5, 0.22),
     )
 
     mask = Image.new("L", (target_w, target_h), 0)
@@ -126,145 +62,45 @@ def paste_photo_autofit(card: Image.Image, photo: Image.Image, box: tuple[int, i
     return card
 
 
-def measure_tracked_text(draw: ImageDraw.ImageDraw, text: str, font, tracking: float):
-    chars = list(text)
-    if not chars:
-        return 0, 0, 0, 0, []
-    widths = []
-    min_top, max_bottom = 10**9, -(10**9)
-    for ch in chars:
-        bbox = draw.textbbox((0, 0), ch, font=font)
-        widths.append(bbox[2] - bbox[0])
-        min_top = min(min_top, bbox[1])
-        max_bottom = max(max_bottom, bbox[3])
-    total_w = sum(widths) + tracking * max(0, len(chars) - 1)
-    total_h = max(1, max_bottom - min_top)
-    return total_w, total_h, min_top, max_bottom, widths
-
-
-def fit_tracked_font(
-    draw: ImageDraw.ImageDraw,
-    text: str,
-    box: tuple[int, int, int, int],
-    bold: bool,
-    min_size: int,
-    max_size: int,
-    tracking_ratio: float = 0.02,
-    w_ratio: float = 0.85,
-    h_ratio: float = 0.62,
-):
-    x0, y0, x1, y1 = box
-    max_w = max(16, (x1 - x0) * w_ratio)
-    max_h = max(14, (y1 - y0) * h_ratio)
-
-    lo = max(12, min_size)
-    hi = max(lo + 4, max_size)
-    best_font = load_font(lo, bold=bold)
-    best_tracking = lo * tracking_ratio
-
-    while lo <= hi:
-        mid = (lo + hi) // 2
-        f = load_font(mid, bold=bold)
-        trk = mid * tracking_ratio
-        tw, th, _, _, _ = measure_tracked_text(draw, text, f, trk)
-        if tw <= max_w and th <= max_h:
-            best_font, best_tracking = f, trk
-            lo = mid + 1
-        else:
-            hi = mid - 1
-    return best_font, best_tracking
-
-
-def draw_centered_tracked_text(
-    draw: ImageDraw.ImageDraw,
-    text: str,
-    box: tuple[int, int, int, int],
-    font,
-    tracking: float,
-    fill,
-    y_nudge: float = 0.0,
-):
-    x0, y0, x1, y1 = box
-    tw, th, min_top, _, widths = measure_tracked_text(draw, text, font, tracking)
-    cursor_x = x0 + (x1 - x0 - tw) / 2
-    base_y = y0 + (y1 - y0 - th) / 2 - min_top + y_nudge
-
-    cx = cursor_x
-    for ch, cw in zip(text, widths):
-        draw.text((cx, base_y), ch, font=font, fill=fill)
-        cx += cw + tracking
-
-
 def generate_card(template: Image.Image, photo: Image.Image | None, nama: str, jabatan: str, id_karyawan: str) -> Image.Image:
     card = template.copy().convert("RGBA")
-    arr = np.array(card.convert("RGB"))
-    h, w, _ = arr.shape
+    w, h = card.size
+    draw = ImageDraw.Draw(card)
 
-    photo_box = detect_photo_box(arr)
+    # 1. Foto otomatis masuk ke bingkai putih (kartu kiri)
+    photo_box = (int(w * 0.185), int(h * 0.282), int(w * 0.388), int(h * 0.642))
     if photo is not None:
         card = paste_photo_autofit(card, photo, photo_box, radius=18)
 
-    name_bar, role_bar, id_bar = detect_bars_on_left_card(arr, photo_box)
-    draw = ImageDraw.Draw(card)
-
+    # 2. Nama (bar biru atas)
     nama_clean = nama.strip().upper()
-    jabatan_clean = jabatan.strip()
-    id_clean = id_karyawan.strip().upper()
-
     if nama_clean:
-        f_name, t_name = fit_tracked_font(
-            draw,
-            nama_clean,
-            name_bar,
-            bold=True,
-            min_size=20,
-            max_size=max(36, int(h * 0.044)),
-            tracking_ratio=0.03,
-            w_ratio=0.80,
-            h_ratio=0.60,
-        )
-        draw_centered_tracked_text(draw, nama_clean, name_bar, f_name, t_name, fill=(255, 255, 255, 255))
+        nx0, ny0, nx1, ny1 = int(w * 0.125), int(h * 0.668), int(w * 0.448), int(h * 0.728)
+        f_name = fit_font(draw, nama_clean, (nx1 - nx0) * 0.92, (ny1 - ny0) * 0.72, bold=True, start_size=int(h * 0.036), min_size=18)
+        bbox = draw.textbbox((0, 0), nama_clean, font=f_name)
+        tx = nx0 + ((nx1 - nx0) - (bbox[2] - bbox[0])) / 2 - bbox[0]
+        ty = ny0 + ((ny1 - ny0) - (bbox[3] - bbox[1])) / 2 - bbox[1]
+        draw.text((tx, ty), nama_clean, font=f_name, fill=(255, 255, 255, 255))
 
+    # 3. Jabatan (kapsul putih tengah - font lebih halus & lega)
+    jabatan_clean = jabatan.strip()
     if jabatan_clean:
-        f_role, t_role = fit_tracked_font(
-            draw,
-            jabatan_clean,
-            role_bar,
-            bold=False,
-            min_size=16,
-            max_size=max(26, int(h * 0.031)),
-            tracking_ratio=0.01,
-            w_ratio=0.76,
-            h_ratio=0.54,
-        )
-        draw_centered_tracked_text(draw, jabatan_clean, role_bar, f_role, t_role, fill=(14, 54, 110, 255))
+        rx0, ry0, rx1, ry1 = int(w * 0.125), int(h * 0.728), int(w * 0.448), int(h * 0.782)
+        f_role = fit_font(draw, jabatan_clean, (rx1 - rx0) * 0.86, (ry1 - ry0) * 0.66, bold=False, start_size=int(h * 0.028), min_size=15)
+        bbox = draw.textbbox((0, 0), jabatan_clean, font=f_role)
+        tx = rx0 + ((rx1 - rx0) - (bbox[2] - bbox[0])) / 2 - bbox[0]
+        ty = ry0 + ((ry1 - ry0) - (bbox[3] - bbox[1])) / 2 - bbox[1]
+        draw.text((tx, ty), jabatan_clean, font=f_role, fill=(14, 54, 110, 255))
 
+    # 4. ID (sejajar di sebelah kanan "ID :" pada kapsul bawah)
+    id_clean = id_karyawan.strip().upper()
     if id_clean:
-        ix0, iy0, ix1, iy1 = id_bar
-        id_w = ix1 - ix0
-        id_h = iy1 - iy0
-        # Sejajarkan baseline & ukuran KCW-003 dengan label "ID :" di template
-        id_value_box = (ix0 + int(id_w * 0.36), iy0, ix1 - int(id_w * 0.07), iy1)
-        f_id, t_id = fit_tracked_font(
-            draw,
-            id_clean,
-            id_value_box,
-            bold=True,
-            min_size=13,
-            max_size=max(19, int(h * 0.022)),
-            tracking_ratio=0.015,
-            w_ratio=0.90,
-            h_ratio=0.50,
-        )
-        draw_centered_tracked_text(
-            draw,
-            id_clean,
-            id_value_box,
-            f_id,
-            t_id,
-            fill=(255, 255, 255, 255),
-            y_nudge=id_h * 0.04,
-        )
+        ix0, iy0, ix1, iy1 = int(w * 0.278), int(h * 0.794), int(w * 0.398), int(h * 0.842)
+        f_id = fit_font(draw, id_clean, (ix1 - ix0) * 0.94, (iy1 - iy0) * 0.65, bold=True, start_size=int(h * 0.021), min_size=12)
+        bbox = draw.textbbox((0, 0), id_clean, font=f_id)
+        tx = ix0 + ((ix1 - ix0) - (bbox[2] - bbox[0])) / 2 - bbox[0]
+        ty = iy0 + ((iy1 - iy0) - (bbox[3] - bbox[1])) / 2 - bbox[1]
+        draw.text((tx, ty), id_clean, font=f_id, fill=(255, 255, 255, 255))
 
     return card
 
