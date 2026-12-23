@@ -77,14 +77,14 @@ def generate_card(template: Image.Image, photo: Image.Image | None, nama: str, j
     w, h = card.size
     draw = ImageDraw.Draw(card)
 
-    # Batas kartu kiri (depan) pada aset polos
+    # Batas kartu kiri (depan) pada template polos
     cx0, cx1 = int(w * 0.025), int(w * 0.475)
     card_mid = (cx0 + cx1) // 2
     card_w = cx1 - cx0
 
-    # 1. Kotak foto + bingkai biru (ala aaaa_3.png)
+    # 1. Kotak foto + bingkai biru
     pw = int(card_w * 0.46)
-    ph = int(h * 0.36)
+    ph = int(h * 0.34)
     px0 = card_mid - pw // 2
     py0 = int(h * 0.275)
     px1 = px0 + pw
@@ -105,31 +105,31 @@ def generate_card(template: Image.Image, photo: Image.Image | None, nama: str, j
     bar_w = int(card_w * 0.80)
     nx0 = card_mid - bar_w // 2
     nx1 = card_mid + bar_w // 2
-    ny0 = int(h * 0.662)
-    ny1 = int(h * 0.722)
+    ny0 = int(h * 0.648)
+    ny1 = int(h * 0.708)
     draw.rounded_rectangle((nx0, ny0, nx1, ny1), radius=16, fill=(7, 56, 128, 255))
 
     nama_clean = nama.strip().upper()
     if nama_clean:
-        f_name = fit_font(draw, nama_clean, bar_w * 0.90, (ny1 - ny0) * 0.68, bold=True, start_size=int(h * 0.036), min_size=18)
+        f_name = fit_font(draw, nama_clean, bar_w * 0.90, (ny1 - ny0) * 0.66, bold=True, start_size=int(h * 0.036), min_size=18)
         draw_centered(draw, nama_clean, (nx0, ny0, nx1, ny1), f_name, (255, 255, 255, 255))
 
     # 3. Kapsul putih jabatan
     ry0 = ny1 + 2
-    ry1 = int(h * 0.774)
+    ry1 = int(h * 0.758)
     draw.rounded_rectangle((nx0, ry0, nx1, ry1), radius=14, fill=(235, 244, 252, 255))
 
     jabatan_clean = jabatan.strip()
     if jabatan_clean:
-        f_role = fit_font(draw, jabatan_clean, bar_w * 0.88, (ry1 - ry0) * 0.64, bold=True, start_size=int(h * 0.029), min_size=16)
+        f_role = fit_font(draw, jabatan_clean, bar_w * 0.86, (ry1 - ry0) * 0.60, bold=False, start_size=int(h * 0.028), min_size=16)
         draw_centered(draw, jabatan_clean, (nx0, ry0, nx1, ry1), f_role, (14, 54, 110, 255))
 
-    # 4. Kapsul biru ID + garis dekoratif kiri-kanan
+    # 4. Kapsul biru ID + garis tipis kiri-kanan
     id_w = int(card_w * 0.44)
     ix0 = card_mid - id_w // 2
     ix1 = card_mid + id_w // 2
-    iy0 = int(h * 0.794)
-    iy1 = int(h * 0.844)
+    iy0 = int(h * 0.782)
+    iy1 = int(h * 0.832)
     id_mid_y = (iy0 + iy1) // 2
 
     line_len = int(card_w * 0.11)
@@ -140,7 +140,7 @@ def generate_card(template: Image.Image, photo: Image.Image | None, nama: str, j
     id_clean = id_karyawan.strip().upper()
     if id_clean:
         id_text = id_clean if id_clean.startswith("ID") else f"ID : {id_clean}"
-        f_id = fit_font(draw, id_text, id_w * 0.90, (iy1 - iy0) * 0.62, bold=True, start_size=int(h * 0.024), min_size=14)
+        f_id = fit_font(draw, id_text, id_w * 0.88, (iy1 - iy0) * 0.58, bold=True, start_size=int(h * 0.023), min_size=14)
         draw_centered(draw, id_text, (ix0, iy0, ix1, iy1), f_id, (255, 255, 255, 255))
 
     return card
