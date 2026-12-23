@@ -15,7 +15,7 @@ TEMPLATE_PATH = BASE_DIR / "assets" / "template_idcard.png"
 
 
 def load_font(size: int, bold: bool = False):
-    size = max(12, int(size))
+    size = max(14, int(size))
     candidates = [
         BASE_DIR / "assets" / "fonts" / ("Bold.ttf" if bold else "Regular.ttf"),
         Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
@@ -126,12 +126,21 @@ def paste_photo_autofit(card: Image.Image, photo: Image.Image, box: tuple[int, i
     return card
 
 
-def fit_font_to_box(draw: ImageDraw.ImageDraw, text: str, box: tuple[int, int, int, int], bold: bool, min_size: int, max_size: int):
+def fit_font_to_box(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    box: tuple[int, int, int, int],
+    bold: bool,
+    min_size: int,
+    max_size: int,
+    w_ratio: float = 0.94,
+    h_ratio: float = 0.82,
+):
     x0, y0, x1, y1 = box
-    max_w = max(16, (x1 - x0) * 0.92)
-    max_h = max(14, (y1 - y0) * 0.72)
+    max_w = max(16, (x1 - x0) * w_ratio)
+    max_h = max(14, (y1 - y0) * h_ratio)
 
-    lo = max(10, min_size)
+    lo = max(12, min_size)
     hi = max(lo + 4, max_size)
     best = load_font(lo, bold=bold)
 
@@ -147,14 +156,14 @@ def fit_font_to_box(draw: ImageDraw.ImageDraw, text: str, box: tuple[int, int, i
     return best
 
 
-def draw_centered_text(draw: ImageDraw.ImageDraw, text: str, box: tuple[int, int, int, int], font, fill):
+def draw_centered_text(draw: ImageDraw.ImageDraw, text: str, box: tuple[int, int, int, int], font, fill, stroke_width: int = 0, stroke_fill=None):
     x0, y0, x1, y1 = box
-    bbox = draw.textbbox((0, 0), text, font=font)
+    bbox = draw.textbbox((0, 0), text, font=font, stroke_width=stroke_width)
     tw = bbox[2] - bbox[0]
     th = bbox[3] - bbox[1]
     tx = x0 + (x1 - x0 - tw) / 2 - bbox[0]
     ty = y0 + (y1 - y0 - th) / 2 - bbox[1]
-    draw.text((tx, ty), text, font=font, fill=fill)
+    draw.text((tx, ty), text, font=font, fill=fill, stroke_width=stroke_width, stroke_fill=stroke_fill)
 
 
 def generate_card(template: Image.Image, photo: Image.Image | None, nama: str, jabatan: str, id_karyawan: str) -> Image.Image:
@@ -174,20 +183,62 @@ def generate_card(template: Image.Image, photo: Image.Image | None, nama: str, j
     id_clean = id_karyawan.strip().upper()
 
     if nama_clean:
-        f_name = fit_font_to_box(draw, nama_clean, name_bar, bold=True, min_size=16, max_size=max(28, int(h * 0.038)))
-        draw_centered_text(draw, nama_clean, name_bar, f_name, fill=(255, 255, 255, 255))
+        f_name = fit_font_to_box(
+            draw,
+            nama_clean,
+            name_bar,
+            bold=True,
+            min_size=24,
+            max_size=max(44, int(h * 0.056)),
+            w_ratio=0.95,
+            h_ratio=0.84,
+        )
+        draw_centered_text(
+            draw,
+            nama_clean,
+            name_bar,
+            f_name,
+            fill=(255, 255, 255, 255),
+            stroke_width=1,
+            stroke_fill=(255, 255, 255, 255),
+        )
 
     if jabatan_clean:
-        f_role = fit_font_to_box(draw, jabatan_clean, role_bar, bold=True, min_size=14, max_size=max(24, int(h * 0.032)))
+        f_role = fit_font_to_box(
+            draw,
+            jabatan_clean,
+            role_bar,
+            bold=True,
+            min_size=20,
+            max_size=max(38, int(h * 0.046)),
+            w_ratio=0.94,
+            h_ratio=0.80,
+        )
         draw_centered_text(draw, jabatan_clean, role_bar, f_role, fill=(10, 55, 115, 255))
 
     if id_clean:
         ix0, iy0, ix1, iy1 = id_bar
         id_w = ix1 - ix0
-        # Sisakan ruang di kiri untuk label "ID :" bawaan template & padding aman di kanan
-        id_value_box = (ix0 + int(id_w * 0.30), iy0, ix1 - int(id_w * 0.06), iy1)
-        f_id = fit_font_to_box(draw, id_clean, id_value_box, bold=True, min_size=10, max_size=max(16, int(h * 0.020)))
-        draw_centered_text(draw, id_clean, id_value_box, f_id, fill=(255, 255, 255, 255))
+        id_value_box = (ix0 + int(id_w * 0.32), iy0, ix1 - int(id_w * 0.04), iy1)
+        f_id = fit_font_to_box(
+            draw,
+            id_clean,
+            id_value_box,
+            bold=True,
+            min_size=16,
+            max_size=max(28, int(h * 0.034)),
+            w_ratio=0.96,
+            h_ratio=0.82,
+        )
+        draw_centered_text(
+            draw,
+            id_clean,
+            id_value_box,
+            f_id,
+            fill=(255, 255, 255, 255),
+            stroke_width=1,
+            stroke_fill=(255, 255, 255, 255),
+        )
 
     return card
 
