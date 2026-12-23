@@ -81,7 +81,7 @@ def detect_bars_on_left_card(arr: np.ndarray, photo_box: tuple[int, int, int, in
     blue_mask = (roi[:, :, 2] > 105) & (roi[:, :, 2] > roi[:, :, 0] + 35)
     row_runs = _find_runs(blue_mask.mean(axis=1) > 0.25, min_len=14)
 
-    bar_half = int(card_w * 0.82)
+    bar_half = int(card_w * 0.84)
     if len(row_runs) >= 2:
         ny0, ny1 = row_runs[0]
         iy0, iy1 = row_runs[-1]
@@ -149,7 +149,7 @@ def fit_tracked_font(
     bold: bool,
     min_size: int,
     max_size: int,
-    tracking_ratio: float = 0.04,
+    tracking_ratio: float = 0.02,
     w_ratio: float = 0.90,
     h_ratio: float = 0.72,
 ):
@@ -183,7 +183,7 @@ def draw_centered_tracked_text(
     tracking: float,
     fill,
     shadow_fill=None,
-    shadow_offset=(0, 2),
+    shadow_offset=(0, 1),
 ):
     x0, y0, x1, y1 = box
     tw, th, min_top, widths = measure_tracked_text(draw, text, font, tracking)
@@ -226,10 +226,10 @@ def generate_card(template: Image.Image, photo: Image.Image | None, nama: str, j
             name_bar,
             bold=True,
             min_size=22,
-            max_size=max(42, int(h * 0.050)),
-            tracking_ratio=0.06,
-            w_ratio=0.88,
-            h_ratio=0.68,
+            max_size=max(44, int(h * 0.052)),
+            tracking_ratio=0.03,
+            w_ratio=0.86,
+            h_ratio=0.70,
         )
         draw_centered_tracked_text(
             draw,
@@ -238,8 +238,8 @@ def generate_card(template: Image.Image, photo: Image.Image | None, nama: str, j
             f_name,
             t_name,
             fill=(255, 255, 255, 255),
-            shadow_fill=(4, 34, 82, 160),
-            shadow_offset=(0, 2),
+            shadow_fill=(4, 34, 82, 120),
+            shadow_offset=(0, 1),
         )
 
     if jabatan_clean:
@@ -249,10 +249,10 @@ def generate_card(template: Image.Image, photo: Image.Image | None, nama: str, j
             role_bar,
             bold=True,
             min_size=18,
-            max_size=max(34, int(h * 0.040)),
-            tracking_ratio=0.02,
-            w_ratio=0.88,
-            h_ratio=0.66,
+            max_size=max(36, int(h * 0.042)),
+            tracking_ratio=0.01,
+            w_ratio=0.86,
+            h_ratio=0.68,
         )
         draw_centered_tracked_text(
             draw,
@@ -266,8 +266,8 @@ def generate_card(template: Image.Image, photo: Image.Image | None, nama: str, j
     if id_clean:
         ix0, iy0, ix1, iy1 = id_bar
         id_w = ix1 - ix0
-        # Jarak aman setelah label "ID :" bawaan template dan tepi kanan kapsul
-        id_value_box = (ix0 + int(id_w * 0.37), iy0, ix1 - int(id_w * 0.06), iy1)
+        # Dipusatkan lebih rapat di sebelah kanan "ID :" bawaan template
+        id_value_box = (ix0 + int(id_w * 0.24), iy0, ix1 - int(id_w * 0.06), iy1)
         f_id, t_id = fit_tracked_font(
             draw,
             id_clean,
@@ -275,9 +275,9 @@ def generate_card(template: Image.Image, photo: Image.Image | None, nama: str, j
             bold=True,
             min_size=15,
             max_size=max(26, int(h * 0.030)),
-            tracking_ratio=0.04,
+            tracking_ratio=0.015,
             w_ratio=0.92,
-            h_ratio=0.66,
+            h_ratio=0.68,
         )
         draw_centered_tracked_text(
             draw,
@@ -286,7 +286,7 @@ def generate_card(template: Image.Image, photo: Image.Image | None, nama: str, j
             f_id,
             t_id,
             fill=(255, 255, 255, 255),
-            shadow_fill=(4, 34, 82, 150),
+            shadow_fill=(4, 34, 82, 110),
             shadow_offset=(0, 1),
         )
 
