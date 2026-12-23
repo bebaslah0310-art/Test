@@ -43,19 +43,17 @@ def fit_font(draw: ImageDraw.ImageDraw, text: str, max_w: float, max_h: float, b
     return load_font(min_size, bold=bold)
 
 
-def draw_centered(draw: ImageDraw.ImageDraw, text: str, box: tuple[int, int, int, int], font, fill, shadow_fill=None):
+def draw_centered(draw: ImageDraw.ImageDraw, text: str, box: tuple[int, int, int, int], font, fill):
     x0, y0, x1, y1 = box
     bbox = draw.textbbox((0, 0), text, font=font)
     tw = bbox[2] - bbox[0]
     th = bbox[3] - bbox[1]
     tx = x0 + (x1 - x0 - tw) / 2 - bbox[0]
     ty = y0 + (y1 - y0 - th) / 2 - bbox[1]
-    if shadow_fill is not None:
-        draw.text((tx, ty + 2), text, font=font, fill=shadow_fill)
     draw.text((tx, ty), text, font=font, fill=fill)
 
 
-def paste_photo_autofit(card: Image.Image, photo: Image.Image, box: tuple[int, int, int, int], radius: int = 24) -> Image.Image:
+def paste_photo_autofit(card: Image.Image, photo: Image.Image, box: tuple[int, int, int, int], radius: int = 22) -> Image.Image:
     x0, y0, x1, y1 = box
     target_w = max(1, x1 - x0)
     target_h = max(1, y1 - y0)
@@ -79,48 +77,71 @@ def generate_card(template: Image.Image, photo: Image.Image | None, nama: str, j
     w, h = card.size
     draw = ImageDraw.Draw(card)
 
-    # Pusat kartu kiri (depan)
+    # Batas kartu kiri (depan) pada template polos
     cx0, cx1 = int(w * 0.025), int(w * 0.475)
     card_mid = (cx0 + cx1) // 2
     card_w = cx1 - cx0
 
-    # 1. Foto otomatis masuk & menyesuaikan ukuran bingkai (tanpa gambar kotak)
+    # 1. Bingkai foto putih + border biru tua
     pw = int(card_w * 0.46)
-    ph = int(h * 0.34)
+    ph = int(h * 0.33)
     px0 = card_mid - pw // 2
     py0 = int(h * 0.275)
-    photo_box = (px0, py0, px0 + pw, py0 + ph)
+    px1 = px0 + pw
+    py1 = py0 + ph
+    photo_box = (px0, py0, px1, py1)
+
+    draw.rounded_rectangle(
+        (px0 - 6, py0 - 6, px1 + 6, py1 + 6),
+        radius=28,
+        fill=(255, 255, 255, 255),
+        outline=(8, 72, 165, 255),
+        width=6,
+    )
     if photo is not None:
         card = paste_photo_autofit(card, photo, photo_box, radius=22)
 
+    # 2. Text box Nama (bar biru tua)
     bar_w = int(card_w * 0.80)
     nx0 = card_mid - bar_w // 2
     nx1 = card_mid + bar_w // 2
+    ny0 = int(h * 0.645)
+    ny1 = int(h * 0.703)
+    draw.rounded_rectangle((nx0, ny0, nx1, ny1), radius=16, fill=(7, 56, 128, 255))
 
-    # 2. Nama (tanpa kotak/bar tambahan)
     nama_clean = nama.strip().upper()
     if nama_clean:
-        ny0, ny1 = int(h * 0.648), int(h * 0.708)
         f_name = fit_font(draw, nama_clean, bar_w * 0.90, (ny1 - ny0) * 0.66, bold=True, start_size=int(h * 0.036), min_size=18)
-        draw_centered(draw, nama_clean, (nx0, ny0, nx1, ny1), f_name, (255, 255, 255, 255), shadow_fill=(4, 34, 82, 160))
+        draw_centered(draw, nama_clean, (nx0, ny0, nx1, ny1), f_name, (255, 255, 255, 255))
 
-    # 3. Jabatan (tanpa kotak/bar tambahan)
+    # 3. Text box Jabatan (kapsul biru muda/putih)
+    ry0 = ny1 + 2
+    ry1 = int(h * 0.752)
+    draw.rounded_rectangle((nx0, ry0, nx1, ry1), radius=14, fill=(232, 243, 253, 255))
+
     jabatan_clean = jabatan.strip()
     if jabatan_clean:
-        ry0, ry1 = int(h * 0.710), int(h * 0.758)
         f_role = fit_font(draw, jabatan_clean, bar_w * 0.86, (ry1 - ry0) * 0.60, bold=False, start_size=int(h * 0.028), min_size=16)
         draw_centered(draw, jabatan_clean, (nx0, ry0, nx1, ry1), f_role, (14, 54, 110, 255))
 
-    # 4. ID (tanpa kotak/bar/garis tambahan)
+    # 4. Text box ID (kapsul biru tua + garis tipis kiri-kanan)
+    id_w = int(card_w * 0.46)
+    ix0 = card_mid - id_w // 2
+    ix1 = card_mid + id_w // 2
+    iy0 = int(h * 0.778)
+    iy1 = int(h * 0.826)
+    id_mid_y = (iy0 + iy1) // 2
+
+    line_len = int(card_w * 0.11)
+    draw.line((ix0 - line_len - 12, id_mid_y, ix0 - 12, id_mid_y), fill=(12, 68, 148, 255), width=3)
+    draw.line((ix1 + 12, id_mid_y, ix1 + line_len + 12, id_mid_y), fill=(12, 68, 148, 255), width=3)
+    draw.rounded_rectangle((ix0, iy0, ix1, iy1), radius=18, fill=(7, 56, 128, 255))
+
     id_clean = id_karyawan.strip().upper()
     if id_clean:
-        id_w = int(card_w * 0.44)
-        ix0 = card_mid - id_w // 2
-        ix1 = card_mid + id_w // 2
-        iy0, iy1 = int(h * 0.782), int(h * 0.832)
         id_text = id_clean if id_clean.startswith("ID") else f"ID : {id_clean}"
         f_id = fit_font(draw, id_text, id_w * 0.88, (iy1 - iy0) * 0.58, bold=True, start_size=int(h * 0.023), min_size=14)
-        draw_centered(draw, id_text, (ix0, iy0, ix1, iy1), f_id, (255, 255, 255, 255), shadow_fill=(4, 34, 82, 160))
+        draw_centered(draw, id_text, (ix0, iy0, ix1, iy1), f_id, (255, 255, 255, 255))
 
     return card
 
