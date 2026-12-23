@@ -160,9 +160,9 @@ col_form, col_preview = st.columns([1, 1.35], gap="large")
 with col_form:
     st.subheader("Data Karyawan")
     foto_file = st.file_uploader("Upload Foto Pegawai", type=["png", "jpg", "jpeg", "webp"])
-    nama = st.text_input("Nama Karyawan", value="REZA MAULANA")
-    jabatan = st.text_input("Jabatan", value="Staff Operasional")
-    id_karyawan = st.text_input("ID Karyawan", value="KCW-003")
+    nama = st.text_input("Nama Karyawan", value="")
+    jabatan = st.text_input("Jabatan", value="")
+    id_karyawan = st.text_input("ID Karyawan", value="")
 
 photo_img = Image.open(foto_file) if foto_file else None
 result = generate_card(template_img, photo_img, nama, jabatan, id_karyawan)
