@@ -128,10 +128,10 @@ def generate_card(template: Image.Image, photo: Image.Image | None, nama: str, j
     if photo is not None:
         card = paste_photo_autofit(card, photo, photo_box, radius=14)
 
-    # Disesuaikan dengan posisi bar kosong pada template depan (kiri)
-    name_box = (int(w * 0.068), int(h * 0.655), int(w * 0.422), int(h * 0.715))
-    role_box = (int(w * 0.068), int(h * 0.720), int(w * 0.422), int(h * 0.772))
-    id_box = (int(w * 0.258), int(h * 0.790), int(w * 0.398), int(h * 0.838))
+    # Diselaraskan dengan proporsi referensi aaaa.png
+    name_box = (int(w * 0.065), int(h * 0.662), int(w * 0.435), int(h * 0.720))
+    role_box = (int(w * 0.065), int(h * 0.724), int(w * 0.435), int(h * 0.776))
+    id_box = (int(w * 0.245), int(h * 0.792), int(w * 0.415), int(h * 0.840))
 
     draw = ImageDraw.Draw(card)
 
