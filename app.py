@@ -27,7 +27,6 @@ def load_font(size: int, bold: bool = False):
                 return ImageFont.truetype(str(p), size=size)
             except Exception:
                 pass
-    # Fallback PIL >= 10 mendukung size pada load_default()
     try:
         return ImageFont.load_default(size=size)
     except TypeError:
@@ -90,10 +89,10 @@ def paste_photo_autofit(card: Image.Image, photo: Image.Image, box: tuple[int, i
 
 def fit_font_to_box(draw: ImageDraw.ImageDraw, text: str, box: tuple[int, int, int, int], bold: bool, min_size: int, max_size: int):
     x0, y0, x1, y1 = box
-    max_w = max(30, (x1 - x0) * 0.92)
-    max_h = max(20, (y1 - y0) * 0.78)
+    max_w = max(24, (x1 - x0) * 0.94)
+    max_h = max(18, (y1 - y0) * 0.78)
 
-    lo = max(18, min_size)
+    lo = max(16, min_size)
     hi = max(lo + 4, max_size)
     best = load_font(lo, bold=bold)
 
@@ -111,21 +110,14 @@ def fit_font_to_box(draw: ImageDraw.ImageDraw, text: str, box: tuple[int, int, i
     return best
 
 
-def draw_centered_text(draw: ImageDraw.ImageDraw, text: str, box: tuple[int, int, int, int], font, fill, stroke_fill=None, stroke_width=0):
+def draw_centered_text(draw: ImageDraw.ImageDraw, text: str, box: tuple[int, int, int, int], font, fill):
     x0, y0, x1, y1 = box
-    bbox = draw.textbbox((0, 0), text, font=font, stroke_width=stroke_width)
+    bbox = draw.textbbox((0, 0), text, font=font)
     tw = bbox[2] - bbox[0]
     th = bbox[3] - bbox[1]
     tx = x0 + (x1 - x0 - tw) / 2 - bbox[0]
     ty = y0 + (y1 - y0 - th) / 2 - bbox[1]
-    draw.text(
-        (tx, ty),
-        text,
-        font=font,
-        fill=fill,
-        stroke_fill=stroke_fill,
-        stroke_width=stroke_width,
-    )
+    draw.text((tx, ty), text, font=font, fill=fill)
 
 
 def generate_card(template: Image.Image, photo: Image.Image | None, nama: str, jabatan: str, id_karyawan: str) -> Image.Image:
@@ -136,10 +128,10 @@ def generate_card(template: Image.Image, photo: Image.Image | None, nama: str, j
     if photo is not None:
         card = paste_photo_autofit(card, photo, photo_box, radius=14)
 
-    # Posisi sesuai bar kosong pada template depan (kiri)
-    name_box = (int(w * 0.085), int(h * 0.662), int(w * 0.435), int(h * 0.728))
-    role_box = (int(w * 0.085), int(h * 0.732), int(w * 0.435), int(h * 0.788))
-    id_box = (int(w * 0.215), int(h * 0.805), int(w * 0.395), int(h * 0.858))
+    # Disesuaikan dengan posisi bar kosong pada template depan (kiri)
+    name_box = (int(w * 0.068), int(h * 0.655), int(w * 0.422), int(h * 0.715))
+    role_box = (int(w * 0.068), int(h * 0.720), int(w * 0.422), int(h * 0.772))
+    id_box = (int(w * 0.258), int(h * 0.790), int(w * 0.398), int(h * 0.838))
 
     draw = ImageDraw.Draw(card)
 
@@ -147,19 +139,16 @@ def generate_card(template: Image.Image, photo: Image.Image | None, nama: str, j
     jabatan_clean = jabatan.strip()
     id_clean = id_karyawan.strip()
 
-    min_f = max(24, int(h * 0.028))
-    max_f = max(42, int(h * 0.055))
-
     if nama_clean:
-        f_name = fit_font_to_box(draw, nama_clean, name_box, bold=True, min_size=min_f, max_size=max_f)
+        f_name = fit_font_to_box(draw, nama_clean, name_box, bold=True, min_size=22, max_size=max(34, int(h * 0.044)))
         draw_centered_text(draw, nama_clean, name_box, f_name, fill=(255, 255, 255, 255))
 
     if jabatan_clean:
-        f_role = fit_font_to_box(draw, jabatan_clean, role_box, bold=True, min_size=min_f, max_size=max_f)
+        f_role = fit_font_to_box(draw, jabatan_clean, role_box, bold=True, min_size=20, max_size=max(30, int(h * 0.038)))
         draw_centered_text(draw, jabatan_clean, role_box, f_role, fill=(10, 55, 115, 255))
 
     if id_clean:
-        f_id = fit_font_to_box(draw, id_clean, id_box, bold=True, min_size=min_f, max_size=max_f)
+        f_id = fit_font_to_box(draw, id_clean, id_box, bold=True, min_size=18, max_size=max(26, int(h * 0.032)))
         draw_centered_text(draw, id_clean, id_box, f_id, fill=(255, 255, 255, 255))
 
     return card
