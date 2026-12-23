@@ -129,7 +129,7 @@ def paste_photo_autofit(card: Image.Image, photo: Image.Image, box: tuple[int, i
 def measure_tracked_text(draw: ImageDraw.ImageDraw, text: str, font, tracking: float):
     chars = list(text)
     if not chars:
-        return 0, 0, 0, 0
+        return 0, 0, 0, 0, []
     widths = []
     min_top, max_bottom = 10**9, -(10**9)
     for ch in chars:
@@ -139,7 +139,7 @@ def measure_tracked_text(draw: ImageDraw.ImageDraw, text: str, font, tracking: f
         max_bottom = max(max_bottom, bbox[3])
     total_w = sum(widths) + tracking * max(0, len(chars) - 1)
     total_h = max(1, max_bottom - min_top)
-    return total_w, total_h, min_top, widths
+    return total_w, total_h, min_top, max_bottom, widths
 
 
 def fit_tracked_font(
@@ -150,8 +150,8 @@ def fit_tracked_font(
     min_size: int,
     max_size: int,
     tracking_ratio: float = 0.02,
-    w_ratio: float = 0.90,
-    h_ratio: float = 0.72,
+    w_ratio: float = 0.85,
+    h_ratio: float = 0.62,
 ):
     x0, y0, x1, y1 = box
     max_w = max(16, (x1 - x0) * w_ratio)
@@ -166,7 +166,7 @@ def fit_tracked_font(
         mid = (lo + hi) // 2
         f = load_font(mid, bold=bold)
         trk = mid * tracking_ratio
-        tw, th, _, _ = measure_tracked_text(draw, text, f, trk)
+        tw, th, _, _, _ = measure_tracked_text(draw, text, f, trk)
         if tw <= max_w and th <= max_h:
             best_font, best_tracking = f, trk
             lo = mid + 1
@@ -182,20 +182,12 @@ def draw_centered_tracked_text(
     font,
     tracking: float,
     fill,
-    shadow_fill=None,
-    shadow_offset=(0, 1),
+    y_nudge: float = 0.0,
 ):
     x0, y0, x1, y1 = box
-    tw, th, min_top, widths = measure_tracked_text(draw, text, font, tracking)
+    tw, th, min_top, _, widths = measure_tracked_text(draw, text, font, tracking)
     cursor_x = x0 + (x1 - x0 - tw) / 2
-    base_y = y0 + (y1 - y0 - th) / 2 - min_top
-
-    if shadow_fill is not None:
-        sx, sy = shadow_offset
-        cx = cursor_x + sx
-        for ch, cw in zip(text, widths):
-            draw.text((cx, base_y + sy), ch, font=font, fill=shadow_fill)
-            cx += cw + tracking
+    base_y = y0 + (y1 - y0 - th) / 2 - min_top + y_nudge
 
     cx = cursor_x
     for ch, cw in zip(text, widths):
@@ -225,59 +217,44 @@ def generate_card(template: Image.Image, photo: Image.Image | None, nama: str, j
             nama_clean,
             name_bar,
             bold=True,
-            min_size=22,
-            max_size=max(44, int(h * 0.052)),
+            min_size=20,
+            max_size=max(36, int(h * 0.044)),
             tracking_ratio=0.03,
-            w_ratio=0.86,
-            h_ratio=0.70,
+            w_ratio=0.80,
+            h_ratio=0.60,
         )
-        draw_centered_tracked_text(
-            draw,
-            nama_clean,
-            name_bar,
-            f_name,
-            t_name,
-            fill=(255, 255, 255, 255),
-            shadow_fill=(4, 34, 82, 120),
-            shadow_offset=(0, 1),
-        )
+        draw_centered_tracked_text(draw, nama_clean, name_bar, f_name, t_name, fill=(255, 255, 255, 255))
 
     if jabatan_clean:
         f_role, t_role = fit_tracked_font(
             draw,
             jabatan_clean,
             role_bar,
-            bold=True,
-            min_size=18,
-            max_size=max(36, int(h * 0.042)),
+            bold=False,
+            min_size=16,
+            max_size=max(26, int(h * 0.031)),
             tracking_ratio=0.01,
-            w_ratio=0.86,
-            h_ratio=0.68,
+            w_ratio=0.76,
+            h_ratio=0.54,
         )
-        draw_centered_tracked_text(
-            draw,
-            jabatan_clean,
-            role_bar,
-            f_role,
-            t_role,
-            fill=(11, 56, 118, 255),
-        )
+        draw_centered_tracked_text(draw, jabatan_clean, role_bar, f_role, t_role, fill=(14, 54, 110, 255))
 
     if id_clean:
         ix0, iy0, ix1, iy1 = id_bar
         id_w = ix1 - ix0
-        # Dipusatkan lebih rapat di sebelah kanan "ID :" bawaan template
-        id_value_box = (ix0 + int(id_w * 0.24), iy0, ix1 - int(id_w * 0.06), iy1)
+        id_h = iy1 - iy0
+        # Sejajarkan baseline & ukuran KCW-003 dengan label "ID :" di template
+        id_value_box = (ix0 + int(id_w * 0.36), iy0, ix1 - int(id_w * 0.07), iy1)
         f_id, t_id = fit_tracked_font(
             draw,
             id_clean,
             id_value_box,
             bold=True,
-            min_size=15,
-            max_size=max(26, int(h * 0.030)),
+            min_size=13,
+            max_size=max(19, int(h * 0.022)),
             tracking_ratio=0.015,
-            w_ratio=0.92,
-            h_ratio=0.68,
+            w_ratio=0.90,
+            h_ratio=0.50,
         )
         draw_centered_tracked_text(
             draw,
@@ -286,8 +263,7 @@ def generate_card(template: Image.Image, photo: Image.Image | None, nama: str, j
             f_id,
             t_id,
             fill=(255, 255, 255, 255),
-            shadow_fill=(4, 34, 82, 110),
-            shadow_offset=(0, 1),
+            y_nudge=id_h * 0.04,
         )
 
     return card
